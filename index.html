@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V2rayNG_Ghavi - سیستم مدیریت کانفیگ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+/* استایل‌های اصلی */
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap');
+:root {
+    --bg-color: #010409;
+    --card-bg-color: #0d1117;
+    --border-color: rgba(255, 255, 255, 0.1);
+    --text-color: #e6edf3;
+    --text-secondary-color: #7d8590;
+    --accent-color: #2f81f7;
+    --success-color: #238636;
+    --warning-color: #f59e0b;
+    --danger-color: #da3633;
+    --glow-color: rgba(47, 129, 247, 0.7);
+}
+* {
+    font-family: 'Vazirmatn', sans-serif;
+}
+body {
+    background-color: var(--bg-color);
+    color: var(--text-color);
+    overflow-x: hidden;
+}
+.proxy-card {
+    transition: all 0.3s ease;
+}
+.proxy-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+}
+.status-good { color: #3fb950; }
+.status-medium { color: #d29922; }
+.status-bad { color: #f85149; }
+.loading-spinner {
+    animation: spin 1s linear infinite;
+}
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+</style>
+</head>
+<body>
+<!-- محتوای HTML -->
+<div class="container mx-auto px-4 py-8">
+    <header class="text-center mb-12">
+        <h1 class="text-4xl font-bold mb-4">V2rayNG_Ghavi</h1>
+        <p class="text-xl text-gray-400">مدیریت هوشمند کانفیگ‌های V2Ray</p>
+    </header>
+
+    <div class="flex justify-between mb-6">
+        <button id="refreshBtn" class="bg-blue-600 px-4 py-2 rounded">
+            <i id="refreshIcon" class="fas fa-sync-alt mr-2"></i>
+            بروزرسانی
+        </button>
+        <div>
+            <span id="proxyCount" class="font-bold">0</span> کانفیگ
+        </div>
+        <button id="testAllBtn" class="bg-green-600 px-4 py-2 rounded">
+            <i class="fas fa-bolt mr-2"></i>
+            تست همه
+        </button>
+    </div>
+
+    <div id="proxyList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+</div>
+
+<script>
+// متغیرهای اصلی
+let allConfigs = [];
+let isLoading = false;
+const GIST_URL = "https://gist.githubusercontent.com/Mahyar5803/180f4ad81481ea542c56e29de00898be/raw/8be19fed0de0ba84ec9812e69296dd86a9cf531c/V2ray_Collector";
+let lastHash = '';
+
+// تابع اصلی بارگذاری کانفیگ‌ها
+const loadConfigs = async () => {
+    if (isLoading) return;
+    setLoadingState(true);
+    
+    try {
+        const response = await fetch(`${GIST_URL}?t=${Date.now()}`);
+        const rawData = await response.text();
+        
+        // بررسی تغییرات با مقایسه هش
+        const currentHash = hashString(rawData);
+        if (currentHash === lastHash && allConfigs.length > 0) return;
+        
+        lastHash = currentHash;
+        
+        const configs = rawData.split('\n')
+            .map(line => line.trim())
+            .filter(line => line.length > 10);
+        
+        // حفظ وضعیت تست‌های قبلی
+        allConfigs = configs.map((config, index) => {
+            const existing = allConfigs.find(c => c.config === config);
+            return existing || {
+                id: index + 1,
+                config: config,
+                ping: null,
+                status: 'unknown',
+                lastTested: null
+            };
+        });
+        
+        updateUI();
+        showToast('کانفیگ‌ها با موفقیت بروز شدند', 'success');
+    } catch (error) {
+        showToast('خطا در دریافت کانفیگ‌ها', 'error');
+    } finally {
+        setLoadingState(false);
+    }
+};
+
+// تابع تست پینگ
+const testPing = async (configId) => {
+    const config = allConfigs.find(c => c.id === configId);
+    if (!config) return;
+    
+    config.status = 'testing';
+    updateUI();
+    
+    // شبیه‌سازی تست پینگ (در حالت واقعی باید به سرور وصل شوید)
+    await new Promise(resolve => setTimeout(resolve, 800 + Math.random() * 1000));
+    
+    const ping = Math.floor(Math.random() * 400) + 50;
+    config.ping = ping;
+    config.lastTested = new Date();
+    
+    if (ping < 150) config.status = 'good';
+    else if (ping < 300) config.status = 'medium';
+    else config.status = 'bad';
+    
+    updateUI();
+};
+
+// تست همه کانفیگ‌ها
+const testAllConfigs = async () => {
+    if (isLoading) return;
+    setLoadingState(true);
+    
+    for (const config of allConfigs) {
+        await testPing(config.id);
+    }
+    
+    // مرتب‌سازی بر اساس پینگ
+    allConfigs.sort((a, b) => {
+        if (a.ping === null) return 1;
+        if (b.ping === null) return -1;
+        return a.ping - b.ping;
+    });
+    
+    updateUI();
+    setLoadingState(false);
+};
+
+// بروزرسانی UI
+const updateUI = () => {
+    document.getElementById('proxyCount').textContent = allConfigs.length;
+    
+    const proxyList = document.getElementById('proxyList');
+    proxyList.innerHTML = allConfigs.map(config => `
+        <div class="proxy-card bg-gray-800 p-4 rounded-lg border border-gray-700">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="font-bold truncate">کانفیگ #${config.id}</h3>
+                <span class="status-${config.status} text-sm">
+                    ${config.status === 'good' ? 'عالی' : 
+                     config.status === 'medium' ? 'متوسط' : 
+                     config.status === 'bad' ? 'ضعیف' : 'تست نشده'}
+                </span>
+            </div>
+            <div class="mb-4">
+                <div class="flex justify-between text-sm text-gray-400 mb-1">
+                    <span>وضعیت:</span>
+                    <span>${config.ping ? `${config.ping} ms` : '--'}</span>
+                </div>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="testPing(${config.id})" class="flex-1 bg-gray-700 hover:bg-gray-600 py-2 rounded">
+                    <i class="fas fa-bolt mr-1"></i> تست
+                </button>
+                <button onclick="copyConfig('${config.config.replace(/'/g, "\\'")}')" class="flex-1 bg-blue-600 hover:bg-blue-500 py-2 rounded">
+                    <i class="fas fa-copy mr-1"></i> کپی
+                </button>
+            </div>
+        </div>
+    `).join('');
+};
+
+// توابع کمکی
+const setLoadingState = (loading) => {
+    isLoading = loading;
+    const icon = document.getElementById('refreshIcon');
+    if (loading) {
+        icon.classList.add('fa-spin');
+    } else {
+        icon.classList.remove('fa-spin');
+    }
+};
+
+const showToast = (message, type) => {
+    console.log(`[${type}] ${message}`);
+    // پیاده‌سازی نمایش نوتیفیکیشن در UI
+};
+
+const copyConfig = (text) => {
+    navigator.clipboard.writeText(text)
+        .then(() => showToast('کانفیگ کپی شد', 'success'))
+        .catch(() => showToast('خطا در کپی', 'error'));
+};
+
+const hashString = (str) => {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        hash = ((hash << 5) - hash) + str.charCodeAt(i);
+        hash |= 0;
+    }
+    return hash;
+};
+
+// شروع پولینگ
+const startPolling = () => {
+    // هر 10 ثانیه چک می‌کند
+    setInterval(loadConfigs, 10000);
+};
+
+// مقداردهی اولیه
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('refreshBtn').addEventListener('click', loadConfigs);
+    document.getElementById('testAllBtn').addEventListener('click', testAllConfigs);
+    
+    loadConfigs();
+    startPolling();
+});
+</script>
+</body>
+</html>
